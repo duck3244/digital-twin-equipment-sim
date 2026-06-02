@@ -1,0 +1,32 @@
+# conda env: py311_pt (기존 환경 사용 — 신규 env 생성하지 않음)
+#
+# === 이미 py311_pt에 설치됨 (확인 완료) ===
+# torch==2.8.0+cu128, torchvision, torchaudio
+# fastapi==0.135.1, uvicorn==0.24.0, websockets==15.0.1
+# paho-mqtt==2.1.0
+# numpy==1.26.4, pandas==2.1.4, scipy==1.17.1, scikit-learn==1.8.0
+# matplotlib==3.10.9, plotly==5.17.0, streamlit==1.28.2
+#
+# === DT 전용 추가 설치 (단계별) ===
+
+# --- 1단계 (물리 시뮬레이션 / 시계열 DB) ---
+# OMPython          # OpenModelica Python 인터페이스 (별도 OpenModelica 설치 필요: apt)
+influxdb-client     # InfluxDB 2.x 클라이언트
+
+# --- 2단계 (FMI/FMU) — 설치 완료 ---
+fmpy==0.3.29        # FMU 시뮬레이션/검증
+pythonfmu==0.7.0    # Python 로직 → co-simulation FMU 패키징
+# ⚠️ fmpy 설치 시 numpy 2.x로 올라가 기존 env(numpy<2)를 깨뜨림 → numpy==1.26.4 로 재고정 필수
+#    pip install fmpy pythonfmu && pip install "numpy==1.26.4"
+# ⚠️ PythonFMU FMU는 GLIBCXX_3.4.30 필요 → fmu_source.py가 시스템 libstdc++를 ctypes로 프리로드(자동)
+# OpenModelica 정식 경로(선택): sudo apt install openmodelica  후 physics_model/fmu/build_fmu.sh
+
+# --- 선택 (확장) ---
+# kafka-python       # Kafka 스트리밍 확장 시
+# psycopg2-binary    # TimescaleDB(PostgreSQL) 사용 시
+
+# 설치:
+#   conda activate py311_pt
+#   pip install influxdb-client fmpy pythonfmu
+# OpenModelica(시스템 패키지):
+#   참고 https://openmodelica.org/download/download-linux/

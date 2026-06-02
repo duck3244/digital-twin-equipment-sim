@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+*.egg-info/
+
+# data / artifacts
+data/raw/*
+data/synthetic/*
+data/cwru/*
+data/cwru12k/*
+data/fmu/*
+!data/**/.gitkeep
+*.fmu
+*.mat
+*.pt
+*.pth
+*.onnx
+*.joblib
+phm_models/artifacts/
+
+# infra / logs
+*.log
+.env
+influxdb-data/
+grafana-data/

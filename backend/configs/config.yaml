@@ -1,0 +1,56 @@
+# Digital Twin MVP 설정 (1단계)
+
+bearing:                # 베어링 기하 (기본값: SKF 6205, CWRU 표준)
+  n_balls: 9
+  ball_dia_mm: 7.94
+  pitch_dia_mm: 39.04
+  contact_angle_deg: 0.0
+
+signal:
+  rpm: 1797             # 축 회전수 (CWRU 1hp 기준)
+  fs: 12000             # 샘플링 주파수 [Hz]
+  window_sec: 1.0       # 한 윈도우 길이 [s]
+  resonance_hz: 3000    # 구조 공진 주파수 (충격 응답 캐리어)
+  damping: 0.05         # 감쇠비 zeta
+  snr_db: 8             # 신호대잡음비
+  waveform_points: 400  # 대시보드 전송용 다운샘플 포인트 수
+
+simulation:
+  # 데모용 고장 시나리오: (fault, severity, 윈도우수) 순환
+  # fault ∈ normal | BPFO | BPFI | BSF
+  schedule:
+    - {fault: normal, severity: 0.0, windows: 5}
+    - {fault: BPFO,   severity: 0.6, windows: 5}
+    - {fault: BPFI,   severity: 0.9, windows: 5}
+    - {fault: BSF,    severity: 0.7, windows: 5}
+  interval_sec: 1.0     # 윈도우 간 전송 간격 (실시간 모사)
+
+diagnosis:
+  band_tol_hz: 5        # 특성주파수 매칭 허용폭
+  fault_threshold: 4.0  # 엔벨로프 피크/노이즈플로어 비율 임계값
+
+rul:                    # 잔존수명 예측 (scenario=degradation, run-to-failure)
+  target_fault: BPFO    # 열화시킬 고장 모드
+  sev_start: 0.15       # 초기 심각도
+  sev_rate: 0.03        # 스텝당 심각도 증가율
+  sev_noise: 0.02       # 심각도 잡음
+  threshold: 0.045      # HI(엔벨로프 고장에너지) 고장 임계값 (~sev 1.25)
+  window: 12            # 드리프트 추정 윈도우
+  ewma: 0.35            # HI 평활 계수
+
+fmu:                    # OpenModelica/PythonFMU 물리모델 (source=fmu)
+  path: physics_model/fmu/BearingRotor.fmu
+  warmup_sec: 0.25      # 초기 과도(startup transient) 폐기 구간
+  sensor_noise: 0.02    # 가속도계 측정 잡음 std (엔벨로프 floor 형성)
+
+mqtt:
+  host: localhost
+  port: 1883
+  topic: dt/bearing/telemetry
+  client_id: dt-bearing
+
+influxdb:
+  url: http://localhost:8086
+  token: dt-token-please-change
+  org: dt-org
+  bucket: bearing

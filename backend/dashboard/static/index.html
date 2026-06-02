@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>Digital Twin — Bearing MVP</title>
+  <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #0f1115; color: #e6e6e6; }
+    header { padding: 14px 20px; background: #171a21; border-bottom: 1px solid #2a2f3a; }
+    header h1 { margin: 0; font-size: 18px; }
+    header span { color: #8b95a7; font-size: 13px; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; padding: 16px; }
+    .card { background: #171a21; border: 1px solid #2a2f3a; border-radius: 10px; padding: 14px; }
+    .status { font-size: 15px; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-weight: 600; }
+    .ok { background: #16331f; color: #5ed18a; }
+    .bad { background: #3a1a1a; color: #ef6b6b; }
+    .fault { background: #3a2f12; color: #f0c451; }
+    .normal { background: #14303a; color: #57c4e0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 4px 6px; border-bottom: 1px solid #232734; }
+    td.k { color: #8b95a7; }
+    .big { font-size: 28px; font-weight: 700; }
+    .rulbox { background:#14181f; border:1px solid #2a2f3a; border-radius:8px; padding:10px; margin-top:8px; }
+    .hidden { display: none; }
+    .bar { height:10px; background:#232734; border-radius:5px; overflow:hidden; }
+    .bar > i { display:block; height:100%; background:linear-gradient(90deg,#5ed18a,#f0c451,#ef6b6b); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔧 Digital Twin — 베어링 설비 실시간 모니터링 + RUL</h1>
+    <span>물리모델 시뮬레이션 → 진단 → 열화/잔존수명(RUL) 예측 대시보드</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div id="wave" style="height:260px;"></div>
+      <div id="scores" style="height:200px;"></div>
+      <div id="rul" style="height:260px;"></div>
+    </div>
+
+    <div class="card">
+      <div class="status">
+        진단: <span id="diag" class="pill normal">--</span>
+        <span id="mark"></span>
+      </div>
+      <p>실제 고장(시뮬): <b id="truth">--</b></p>
+      <p>신뢰도: <span class="big" id="conf">--</span></p>
+
+      <div id="rulinfo" class="rulbox hidden">
+        <div style="color:#8b95a7;font-size:12px;">잔존수명 (Wiener-process)</div>
+        <p style="margin:4px 0;">RUL ≈ <span class="big" id="rulval">--</span> <span style="font-size:13px;color:#8b95a7;">스텝</span></p>
+        <p style="font-size:12px;color:#8b95a7;margin:2px 0;">90% 구간 [<span id="rullo">-</span>, <span id="rulhi">-</span>] · 유닛 #<span id="unit">-</span> step <span id="ustep">-</span></p>
+        <div style="font-size:12px;margin:6px 0 2px;">잔존 건강 <span id="healthpct">--</span></div>
+        <div class="bar"><i id="healthbar" style="width:100%"></i></div>
+      </div>
+
+      <hr style="border-color:#2a2f3a;" />
+      <table id="feat"></table>
+      <hr style="border-color:#2a2f3a;" />
+      <table id="cfreq"></table>
+      <p style="color:#8b95a7;font-size:12px;">누적 진단 정확도: <span id="acc">--</span></p>
+    </div>
+  </div>
+
+<script>
+const FEAT_KEYS = ["rms","peak","kurtosis","crest_factor","impulse_factor"];
+let nTotal = 0, nCorrect = 0;
+const COMMON = {paper_bgcolor:"#171a21", plot_bgcolor:"#0f1115", font:{color:"#aaa"}};
+
+Plotly.newPlot("wave", [{y: [], line:{color:"#57c4e0"}}],
+  {...COMMON, margin:{t:24,r:10,l:40,b:24}, title:{text:"진동 파형",font:{size:13,color:"#bbb"}},
+   xaxis:{showgrid:false}, yaxis:{gridcolor:"#232734"}}, {displayModeBar:false});
+
+Plotly.newPlot("scores", [{x:["BPFO","BPFI","BSF"], y:[0,0,0], type:"bar", marker:{color:"#f0c451"}}],
+  {...COMMON, margin:{t:24,r:10,l:40,b:24}, title:{text:"엔벨로프 고장 스코어",font:{size:13,color:"#bbb"}},
+   yaxis:{gridcolor:"#232734"}}, {displayModeBar:false});
+
+// RUL/HI 추이 차트
+let rulInit = false, curUnit = null, hiX = [], hiY = [], threshold = 0;
+function initRul(){
+  Plotly.newPlot("rul", [
+    {x:[], y:[], name:"HI", line:{color:"#f0c451"}},
+    {x:[], y:[], name:"RUL 예측", line:{color:"#ef6b6b", dash:"dash"}},
+  ], {...COMMON, margin:{t:24,r:10,l:44,b:30}, showlegend:true,
+      legend:{orientation:"h", y:1.15, font:{size:11}},
+      title:{text:"건강지표(HI) 열화 + RUL 예측선",font:{size:13,color:"#bbb"}},
+      xaxis:{title:{text:"스텝",font:{size:11}}, gridcolor:"#232734"},
+      yaxis:{gridcolor:"#232734"}}, {displayModeBar:false});
+  rulInit = true;
+}
+
+function cls(label){ return label==="normal" ? "normal" : "fault"; }
+
+function showRul(p){
+  const r = p.rul;
+  if (!rulInit) initRul();
+  document.getElementById("rulinfo").classList.remove("hidden");
+  document.getElementById("rul").classList.remove("hidden");
+
+  if (p.unit !== curUnit){ curUnit = p.unit; hiX = []; hiY = []; }  // 새 유닛 → 리셋
+  threshold = r.hi_threshold;
+  hiX.push(p.unit_step); hiY.push(r.hi);
+
+  // RUL 예측선: 현재점 → 예측 고장점(임계값)
+  let projX = [], projY = [];
+  if (!r.failed && r.rul < 900){ projX = [p.unit_step, r.fail_step]; projY = [r.hi, threshold]; }
+
+  Plotly.react("rul", [
+    {x:hiX, y:hiY, name:"HI", line:{color:"#f0c451"}},
+    {x:projX, y:projY, name:"RUL 예측", line:{color:"#ef6b6b", dash:"dash"}},
+  ], {...COMMON, margin:{t:24,r:10,l:44,b:30}, showlegend:true,
+      legend:{orientation:"h", y:1.15, font:{size:11}},
+      title:{text:"건강지표(HI) 열화 + RUL 예측선",font:{size:13,color:"#bbb"}},
+      xaxis:{title:{text:"스텝",font:{size:11}}, gridcolor:"#232734"},
+      yaxis:{gridcolor:"#232734", range:[0, threshold*1.15]},
+      shapes:[{type:"line", x0:0, x1:Math.max(r.fail_step, p.unit_step)+1, y0:threshold, y1:threshold,
+               line:{color:"#ef6b6b", dash:"dot", width:1}}]}, {displayModeBar:false});
+
+  document.getElementById("rulval").textContent = r.failed ? "고장" : r.rul.toFixed(0);
+  document.getElementById("rullo").textContent = r.rul_lower.toFixed(0);
+  document.getElementById("rulhi").textContent = r.rul_upper.toFixed(0);
+  document.getElementById("unit").textContent = p.unit;
+  document.getElementById("ustep").textContent = p.unit_step;
+  const hp = Math.round(r.health*100);
+  document.getElementById("healthpct").textContent = hp + "%";
+  document.getElementById("healthbar").style.width = hp + "%";
+}
+
+function update(p){
+  Plotly.update("wave", {y:[p.waveform]});
+  Plotly.update("scores", {y:[["BPFO","BPFI","BSF"].map(k=>p.scores[k]!==undefined?p.scores[k]:0)]});
+
+  const diag = document.getElementById("diag");
+  diag.textContent = p.diagnosis; diag.className = "pill " + cls(p.diagnosis);
+  document.getElementById("truth").textContent = p.fault_true;
+  document.getElementById("conf").textContent = (p.confidence*100).toFixed(0) + "%";
+  const mark = document.getElementById("mark");
+  mark.innerHTML = p.correct ? '<span class="pill ok">정확 ✓</span>' : '<span class="pill bad">오진 ✗</span>';
+
+  nTotal++; if(p.correct) nCorrect++;
+  document.getElementById("acc").textContent = nCorrect+"/"+nTotal+" ("+(100*nCorrect/nTotal).toFixed(0)+"%)";
+
+  document.getElementById("feat").innerHTML = FEAT_KEYS.map(k =>
+    `<tr><td class="k">${k}</td><td>${p.features[k]}</td></tr>`).join("");
+  document.getElementById("cfreq").innerHTML = Object.entries(p.char_freqs).map(([k,v]) =>
+    `<tr><td class="k">${k}</td><td>${v} Hz</td></tr>`).join("");
+
+  if (p.rul) showRul(p);
+}
+
+function connect(){
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = e => update(JSON.parse(e.data));
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+// RUL 패널은 degradation 모드에서만 채워짐 (cycle 모드에선 비표시)
+document.getElementById("rul").classList.add("hidden");
+connect();
+</script>
+</body>
+</html>

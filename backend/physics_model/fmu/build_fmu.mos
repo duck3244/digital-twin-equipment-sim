@@ -1,0 +1,6 @@
+// OpenModelica 스크립트: BearingRotor.mo → FMI 2.0 Co-Simulation FMU
+// 실행: omc build_fmu.mos
+loadFile("BearingRotor.mo");          getErrorString();
+setCommandLineOptions("--fmiFlags=none");
+translateModelFMU(BearingRotor, version = "2.0", fmuType = "cs"); getErrorString();
+// 산출물: BearingRotor.fmu (현재 디렉토리)
